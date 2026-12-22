@@ -4,7 +4,7 @@ import os
 import pytest
 import yaml
 
-from stacksmith.api import inspect_configuration
+from stacksmith.api import _json_value_shape, inspect_configuration
 from stacksmith.cli.main import _cmd_info_configuration
 from stacksmith.cli.parser import build_parser
 from stacksmith.enums import MergeMode
@@ -70,6 +70,26 @@ def _inspect(files, **kwargs):
     )
 
 
+@pytest.mark.parametrize(
+    ("value", "expected_shape"),
+    [
+        (None, "null"),
+        (True, "boolean"),
+        (42, "number"),
+        (3.14, "number"),
+        ("value", "string"),
+        ([], "array"),
+        ([1, "mixed"], "array"),
+        ((1, 2), "array"),
+        ({}, "object"),
+        ({"nested": []}, "object"),
+        (object(), "unknown"),
+    ],
+)
+def test_json_value_shape(value, expected_shape):
+    assert _json_value_shape(value) == expected_shape
+
+
 def test_input_precedence_merge_and_templates(inspection_files, monkeypatch):
     monkeypatch.setenv("STACKSMITH_VAR_SIZE", "medium")
     result = _inspect(
@@ -126,6 +146,23 @@ def test_property_template_transform_and_rename(inspection_files, query):
     )
 
 
+def test_effective_configuration_reports_transformed_property_shape(inspection_files):
+    config_data = yaml.safe_load(inspection_files[1].read_text())
+    config_data["module_mappings"]["service"]["properties"]["instance_type"][
+        "transform"
+    ]["jinja"] = "{{ [property.value] | tojson }}"
+    inspection_files[1].write_text(yaml.safe_dump(config_data))
+
+    result = _inspect(inspection_files, show_values=True)
+    component = result["effective"]["components"]["api"]
+
+    assert component["properties"]["machine_type"] == ["small"]
+    assert component["property_shapes"] == {
+        "machine_type": "array",
+        "region": "string",
+    }
+
+
 def test_defaults_and_effective_configuration_do_not_generate_files(inspection_files):
     result = _inspect(inspection_files, show_values=True)
     assert result["effective"]["components"]["api"]["properties"] == {
@@ -143,6 +180,19 @@ def test_default_redaction_covers_effective_values_and_history(inspection_files)
     assert "SUPER-SECRET" not in json.dumps(result)
     assert "{{ inputs" not in json.dumps(result)
     assert result["effective"]["inputs"]["size"] == "[REDACTED]"
+    assert result["effective"]["components"]["api"]["property_shapes"] == {
+        "machine_type": "string",
+        "region": "string",
+    }
+
+
+def test_default_redaction_covers_mapped_property_queries(inspection_files):
+    result = _inspect(
+        inspection_files,
+        query="components.api.properties.instance_type",
+    )
+
+    assert result["value"] == "[REDACTED]"
 
 
 def test_merge_policy_is_used_for_explanation(inspection_files):

@@ -2877,6 +2877,22 @@ def inspect_associations(
     )
 
 
+def _json_value_shape(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, (list, tuple)):
+        return "array"
+    if isinstance(value, dict):
+        return "object"
+    return "unknown"
+
+
 def inspect_configuration(
     stack_file: Path | str | Sequence[Path | str],
     config: list[str] | None = None,
@@ -2946,13 +2962,24 @@ def inspect_configuration(
                     if event["action"] == "resolved"
                     and event["path"].startswith(f"components.{name}.properties.")
                 },
+                "property_shapes": {
+                    event["output_name"]: _json_value_shape(event["value"])
+                    for event in trace.events
+                    if event["action"] == "resolved"
+                    and event["path"].startswith(f"components.{name}.properties.")
+                },
             }
             for name, component in stack.components.items()
         },
     }
     events = trace.events
+    inspected_effective = redact_values(effective, show_values)
+    for name, component in effective["components"].items():
+        inspected_effective["components"][name]["property_shapes"] = component[
+            "property_shapes"
+        ]
     if query:
-        value = effective
+        value = inspected_effective
         for segment in query.split("."):
             if (
                 query.startswith("components.")
@@ -2961,7 +2988,7 @@ def inspect_configuration(
             ):
                 for event in reversed(events):
                     if event["path"] == query and event["action"] == "resolved":
-                        value = {segment: event["value"]}
+                        value = {segment: redact_values(event["value"], show_values)}
                         break
             if not isinstance(value, dict) or segment not in value:
                 raise StacksmithConfigError(f"Unknown configuration address: {query}")
@@ -2970,11 +2997,11 @@ def inspect_configuration(
         events = _configuration_query_events(events, query)
         return {
             "query": query,
-            "value": redact_values(value, show_values),
+            "value": value,
             "events": _configuration_events(events, show_values),
         }
     return {
-        "effective": redact_values(effective, show_values),
+        "effective": inspected_effective,
         "events": _configuration_events(events, show_values),
     }
 

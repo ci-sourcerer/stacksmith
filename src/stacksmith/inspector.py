@@ -553,7 +553,7 @@ def format_json(results: list[ComponentTypeInfo], details: bool = True) -> str:
                 "module_variable": inp.module_variable,
             }
             if inp.type_constraint:
-                entry["type"] = inp.type_constraint
+                entry["declared_type"] = inp.type_constraint
             if inp.description:
                 entry["description"] = inp.description
             if inp.mapped_to:

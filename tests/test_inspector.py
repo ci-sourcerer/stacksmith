@@ -702,6 +702,7 @@ def test_format_json_details_includes_metadata():
                 InputInfo(
                     name="acl",
                     module_variable="bucket_acl",
+                    type_constraint="string",
                     description="S3 object access policy.",
                     mapped_to="bucket_acl",
                     validation="inline",
@@ -714,6 +715,8 @@ def test_format_json_details_includes_metadata():
     ]
     parsed = json.loads(format_json(results, details=True))
     inp = parsed["aws_s3_bucket"]["inputs"][0]
+    assert inp["declared_type"] == "string"
+    assert "type" not in inp
     assert inp["description"] == "S3 object access policy."
     assert inp["validation"] == "inline"
     assert inp["validation_description"] == "Require a supported canned ACL."

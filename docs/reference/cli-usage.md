@@ -89,11 +89,15 @@ Use `info modules-and-policies` to review configured modules, mappings, metadata
 
 `info modules-and-policies --format json` writes machine-readable output to stdout.
 
+The JSON input metadata uses `declared_type` for the underlying Terraform module variable constraint. This command inventories module interfaces and does not run property transforms.
+
 `info modules-and-policies --format table` writes human-readable output to stderr.
 
 ```shell
 stacksmith info modules-and-policies --config tests/fixtures/authoring-examples/shared-config-repo/stacksmith-base-config.yaml --config tests/fixtures/authoring-examples/shared-config-repo/stacksmith-config.yaml
 ```
+
+Use `info effective --format json` to inspect the resolved values for a stack. Each component includes `property_shapes`, describing the JSON-like shape of its post-transform properties for that stack. These observed shapes do not validate compatibility with the module's Terraform variable constraints.
 
 Use `info diagnose` to inspect cache and module-resolution diagnostics for a stack.
 
