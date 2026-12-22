@@ -89,7 +89,9 @@ Use `info modules-and-policies` to review configured modules, mappings, metadata
 
 `info modules-and-policies --format json` writes machine-readable output to stdout.
 
-The JSON input metadata uses `declared_type` for the underlying Terraform module variable constraint. This command inventories module interfaces and does not run property transforms.
+The catalog reports each input's caller-facing `type` and `type_source`. It first reads a usable Python `transform(value, **context)` input annotation statically. It then checks for a `type` on the configured module property. Both sources are reported as `declared`.
+
+An untransformed property backed by a module variable uses its OpenTofu constraint with source `module`. For a transformed property without a declaration, the catalog reports `inferred` and uses the module constraint unless the configured default has a different top-level shape before rendering or transformation. A shape mismatch or missing module variable falls back to `any` with source `inferred`. An untyped module variable also uses `any`. Catalog inspection reads scripts without executing transforms.
 
 `info modules-and-policies --format table` writes human-readable output to stderr.
 

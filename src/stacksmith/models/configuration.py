@@ -461,11 +461,21 @@ class ModulePropertySpec(BaseModel):
     """Combined per-property module configuration."""
 
     description: str | None = None
+    type: str | None = None
     mapped_to: str | None = None
     default: Any | None = None
     transform: TransformSpec | None = None
     validation: ValidationSpec | None = None
     auto_inject_inputs: bool | None = None
+
+    @field_validator("type")
+    @classmethod
+    def _validate_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value.strip():
+            raise ValueError("Module property type must be a non-empty string")
+        return value.strip()
 
 
 _COMPONENT_OUTPUT_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")

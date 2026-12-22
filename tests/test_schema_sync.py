@@ -272,6 +272,7 @@ def test_tool_config_fields_match_config_schema():
 
     assert _field_names(ModulePropertySpec) == {
         "description",
+        "type",
         "mapped_to",
         "default",
         "transform",
@@ -302,6 +303,7 @@ def test_tool_config_fields_match_config_schema():
     }
     assert set(schema["$defs"]["modulePropertySpec"]["properties"]) == {
         "description",
+        "type",
         "mapped_to",
         "default",
         "transform",

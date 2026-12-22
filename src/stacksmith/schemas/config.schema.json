@@ -504,6 +504,11 @@
           "minLength": 1,
           "description": "Optional human-readable description of this component property."
         },
+        "type": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Optional caller-facing type for the property in the module catalog."
+        },
         "mapped_to": {
           "type": "string",
           "description": "Optional mapped module input name for the property. If omitted, the original property name is used."

@@ -7,6 +7,7 @@ from loguru import logger as LOGGER
 
 from .exceptions import StacksmithConfigError
 from .formatters import compact_json
+from .inspector_types import TypeSource, resolve_input_type
 from .introspection import (
     discover_module_outputs,
     discover_module_variable_types,
@@ -35,7 +36,8 @@ class InputInfo:
 
     name: str
     module_variable: str
-    type_constraint: str | None = None
+    type: str = "any"
+    type_source: TypeSource = "inferred"
     description: str | None = None
     mapped_to: str | None = None
     auto_inject_inputs: bool = False
@@ -199,7 +201,7 @@ def _build_property_input_info(
     config: ToolConfig | None,
     config_locations: dict[tuple[str, ...], str] | None,
     mapping_location: tuple[str, ...],
-    type_constraint: str | None,
+    input_type: tuple[str, TypeSource],
 ) -> InputInfo:
     validation_spec = property_spec.validation
     if validation_spec is None:
@@ -218,17 +220,19 @@ def _build_property_input_info(
             (*mapping_location, "properties", property_name, "validation"),
         )
 
-    return _build_input_info(
-        property_name,
-        property_spec,
-        type_constraint=type_constraint,
+    return InputInfo(
+        name=property_name,
+        module_variable=property_spec.mapped_to or property_name,
+        mapped_to=property_spec.mapped_to,
+        type=input_type[0],
+        type_source=input_type[1],
         description=property_spec.description,
-        validation_location=validation_location,
+        validation=validation_location,
         validation_description=(
             validation_spec.description if validation_spec is not None else None
         ),
         validation_source=_describe_script_reference(validation_spec),
-        transform_location=_describe_transform_location(
+        transform=_describe_transform_location(
             property_spec.transform,
             config,
             config_locations,
@@ -240,7 +244,7 @@ def _build_property_input_info(
             else None
         ),
         transform_source=_describe_script_reference(property_spec.transform),
-        is_auto_inject_inputsed=False,
+        auto_inject_inputs=property_spec.auto_inject_inputs is not False,
     )
 
 
@@ -361,7 +365,17 @@ def inspect_component_type(
                 config,
                 config_locations,
                 mapping_location or ("modules", component_type),
-                discovered_types.get(module_var),
+                resolve_input_type(
+                    prop_spec,
+                    discovered_types.get(
+                        module_var, "any" if module_var in discovered_vars else None
+                    ),
+                    config.source_path.parent
+                    if config and config.source_path
+                    else None,
+                    cache_dir,
+                    auth_config,
+                ),
             )
         )
 
@@ -379,7 +393,8 @@ def inspect_component_type(
             InputInfo(
                 name=var_name,
                 module_variable=var_name,
-                type_constraint=discovered_types.get(var_name),
+                type=discovered_types.get(var_name, "any"),
+                type_source="module",
                 auto_inject_inputs=mapping.auto_inject_inputs,
                 validation=validation_location,
                 validation_description=(
@@ -420,37 +435,6 @@ def inspect_component_type(
         tags=sorted(mapping.tags),
         inputs=inputs,
         outputs=outputs,
-    )
-
-
-def _build_input_info(
-    var_name: str,
-    property_spec: ModulePropertySpec | None,
-    type_constraint: str | None = None,
-    description: str | None = None,
-    validation_location: str | None = None,
-    validation_description: str | None = None,
-    validation_source: str | None = None,
-    transform_location: str | None = None,
-    transform_description: str | None = None,
-    transform_source: str | None = None,
-    is_auto_inject_inputsed: bool = False,
-) -> InputInfo:
-    mapped_to = property_spec.mapped_to if property_spec else None
-    return InputInfo(
-        name=var_name,
-        module_variable=mapped_to or var_name,
-        type_constraint=type_constraint,
-        description=description,
-        mapped_to=mapped_to,
-        auto_inject_inputs=is_auto_inject_inputsed
-        or (property_spec.auto_inject_inputs is not False if property_spec else False),
-        validation=validation_location,
-        validation_description=validation_description,
-        validation_source=validation_source,
-        transform=transform_location,
-        transform_description=transform_description,
-        transform_source=transform_source,
     )
 
 
@@ -551,9 +535,9 @@ def format_json(results: list[ComponentTypeInfo], details: bool = True) -> str:
             entry = {
                 "name": inp.name,
                 "module_variable": inp.module_variable,
+                "type": inp.type,
+                "type_source": inp.type_source,
             }
-            if inp.type_constraint:
-                entry["declared_type"] = inp.type_constraint
             if inp.description:
                 entry["description"] = inp.description
             if inp.mapped_to:
@@ -635,6 +619,7 @@ def format_table(
         details: Include validation/transform columns.
     """
     from rich.console import Console
+    from rich.markup import escape
     from rich.table import Table
 
     console = Console(stderr=True)
@@ -661,12 +646,13 @@ def format_table(
             header_style="bold cyan",
             padding=(0, 1),
         )
+        table.add_column("Input")
+        table.add_column("Type")
+        table.add_column("Source", no_wrap=True)
         if basic:
-            table.add_column("Input")
             table.add_column("Validation")
             table.add_column("Transform")
         else:
-            table.add_column("Input")
             table.add_column("Description")
             table.add_column("Mapped To")
             table.add_column("Auto-Inject Inputs")
@@ -678,6 +664,8 @@ def format_table(
             if basic:
                 row = [
                     inp.name,
+                    escape(inp.type),
+                    inp.type_source,
                     _format_rule_metadata(
                         inp.validation_description,
                         inp.validation,
@@ -690,6 +678,8 @@ def format_table(
             else:
                 row = [
                     inp.name,
+                    escape(inp.type),
+                    inp.type_source,
                     inp.description or "",
                     inp.mapped_to or "",
                     "yes" if inp.auto_inject_inputs else "",

@@ -123,7 +123,7 @@ def test_inspect_component_type_basic(_simple_mapping):
     assert "acl" in names
     assert "bucket_name" in names
     assert "tags" in names
-    assert {input_.name: input_.type_constraint for input_ in result.inputs} == {
+    assert {input_.name: input_.type for input_ in result.inputs} == {
         "acl": "string",
         "bucket_name": "string",
         "tags": "map(string)",
@@ -702,7 +702,8 @@ def test_format_json_details_includes_metadata():
                 InputInfo(
                     name="acl",
                     module_variable="bucket_acl",
-                    type_constraint="string",
+                    type="string",
+                    type_source="module",
                     description="S3 object access policy.",
                     mapped_to="bucket_acl",
                     validation="inline",
@@ -715,8 +716,9 @@ def test_format_json_details_includes_metadata():
     ]
     parsed = json.loads(format_json(results, details=True))
     inp = parsed["aws_s3_bucket"]["inputs"][0]
-    assert inp["declared_type"] == "string"
-    assert "type" not in inp
+    assert inp["type"] == "string"
+    assert inp["type_source"] == "module"
+    assert "declared_type" not in inp
     assert inp["description"] == "S3 object access policy."
     assert inp["validation"] == "inline"
     assert inp["validation_description"] == "Require a supported canned ACL."
@@ -952,3 +954,139 @@ def test_parse_module_variables_tf_json_malformed(tmp_path):
     tf_json.write_text("not valid json")
     result = parse_module_variables(tmp_path)
     assert result == set()
+
+
+@pytest.mark.parametrize(
+    ("property_config", "module_type", "expected"),
+    [
+        (
+            {
+                "type": "bool",
+                "transform": {"inline": "def transform(value: str) -> bool: ..."},
+            },
+            "number",
+            ("string", "declared"),
+        ),
+        (
+            {
+                "transform": {
+                    "inline": "def transform(value: 'dict[str, int] | None', /): ..."
+                }
+            },
+            "string",
+            ("map(number)", "declared"),
+        ),
+        (
+            {
+                "type": " string ",
+                "transform": {"inline": "def transform(value: Any): ..."},
+            },
+            "bool",
+            ("string", "declared"),
+        ),
+        (
+            {"type": "string", "transform": {"inline": "def transform(value:"}},
+            "number",
+            ("string", "declared"),
+        ),
+        (
+            {"type": "string", "transform": {"jinja": "{{ property.value }}"}},
+            "number",
+            ("string", "declared"),
+        ),
+        ({"type": "string"}, "number", ("string", "declared")),
+        ({}, "string", ("string", "module")),
+        ({}, None, ("any", "module")),
+        (
+            {"default": ["one"], "transform": {"jinja": "{{ property.value }}"}},
+            "map(string)",
+            ("any", "inferred"),
+        ),
+        (
+            {"default": [1], "transform": {"jinja": "{{ property.value }}"}},
+            "list(string)",
+            ("list(string)", "inferred"),
+        ),
+        (
+            {"default": True, "transform": {"jinja": "{{ property.value }}"}},
+            "number",
+            ("any", "inferred"),
+        ),
+        (
+            {"transform": {"inline": "def transform(value): ..."}},
+            "bool",
+            ("bool", "inferred"),
+        ),
+        (
+            {
+                "default": None,
+                "transform": {"inline": "def transform(value: str | int): ..."},
+            },
+            "bool",
+            ("bool", "inferred"),
+        ),
+    ],
+)
+def test_catalog_property_type_precedence(
+    _simple_mapping, property_config, module_type, expected
+):
+    _simple_mapping.properties["acl"] = ModulePropertySpec(
+        mapped_to="bucket_acl", **property_config
+    )
+    with _mock_module_inputs(
+        {"bucket_acl", "untyped"}, {"bucket_acl": module_type} if module_type else {}
+    ):
+        result = inspect_component_type("aws_s3_bucket", _simple_mapping)
+
+    assert {item.name: (item.type, item.type_source) for item in result.inputs} == {
+        "acl": expected,
+        "untyped": ("any", "module"),
+    }
+
+
+def test_catalog_reads_python_script_without_running_it(_simple_mapping, tmp_path):
+    script = tmp_path / "transform.py"
+    marker = tmp_path / "executed"
+    script.write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+        "def transform(value: list[str]) -> int: ...\n"
+    )
+    _simple_mapping.properties["acl"].transform = TransformSpec(
+        script={"source": "local", "data": {"path": str(script)}}
+    )
+
+    with _mock_module_inputs({"bucket_acl"}, {"bucket_acl": "number"}):
+        result = inspect_component_type("aws_s3_bucket", _simple_mapping)
+        assert (result.inputs[0].type, result.inputs[0].type_source) == (
+            "list(string)",
+            "declared",
+        )
+        assert not marker.exists()
+
+        script.unlink()
+        result = inspect_component_type("aws_s3_bucket", _simple_mapping)
+        assert (result.inputs[0].type, result.inputs[0].type_source) == (
+            "number",
+            "inferred",
+        )
+
+
+@pytest.mark.parametrize("basic", [False, True])
+def test_catalog_shows_type_and_source_in_all_formats(_simple_mapping, capsys, basic):
+    import yaml
+
+    with _mock_module_inputs({"bucket_acl"}, {"bucket_acl": "string"}):
+        result = inspect_component_type("aws_s3_bucket", _simple_mapping)
+
+    for formatter in (format_json, format_yaml):
+        entry = yaml.safe_load(formatter([result], details=not basic))["aws_s3_bucket"][
+            "inputs"
+        ][0]
+        assert entry["type"] == "string"
+        assert entry["type_source"] == "module"
+
+    format_table([result], details=not basic, basic=basic)
+    output = capsys.readouterr().err
+    assert "Source" in output
+    assert "string" in output
+    assert "module" in output
